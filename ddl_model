@@ -1,3 +1,10 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Tue Dec 15 11:51:24 2026
+
+@author: lizti
+"""
+
 """
 Python translation of the MATLAB code accompanying
 Beerendonk, Mejias et al. (2024), PNAS 121(5), e2312898121
@@ -94,8 +101,8 @@ def parameters():
     par.Jvx = -0.06      # Synaptische remming van Regio X op VIP (Jvx)
     par.Jsx = -0.06      # Synaptische remming van Regio X op SST (Jsx)
     par.JPS = 2.0        # Effect van ATX op pupil-arousal (JPS)
-    par.z = 0.1          # Arousal schaalfactor (z)                            Is dit niet gwn letterlijk waarom die arousals en ATXen niet kloppen
-    par.Ibg = 0.37       # Achtergrondstroom voor VIP/SST (Ibg)                      # was 0.37
+    par.z = 0.1          # Arousal schaalfactor (z)
+    par.Ibg = 0.37       # Achtergrondstroom voor VIP/SST (Ibg)
     par.gSST = 2.0       # SST gevoeligheidsfactor (gSST)
 
     par.Rx_ref = 10.0 # reference point -> baseline firing of independent of ATX
@@ -114,89 +121,35 @@ def parameters():
     return par
 
 
-# trial() now takes I_ATX as input as well as an ADHD boolean
-
 def trial(par, Iext, Ipupil, Imod, Tpulse, I_ATX=0.0, adhd=False, ntrials=1, rng=None,
           return_rate=False, stop_when_decided=None):
     """
-    Simulate `ntrials` independent trials (MATLAB: [rate,choice,RT]=trial(...)).
-
-    Iext   : length-3 array, external input to (E1, E2, I) during the pulse
-    Ipupil : arousal signal (scalar; MATLAB uses its first element, Ipupil(1))
-    Imod   : neuromodulation ('neurom') term
-    Tpulse : stimulus duration (s); stimulus starts at t = 2 s
-
-    Returns (choice, RT) arrays of length ntrials, and rate (6, N, ntrials) if
-    return_rate=True (rate is (6, N) when ntrials == 1).
-    choice: 0 = no choice, 1 or 2 = E1 or E2 crossed threshold first.
-    RT: time of crossing relative to stimulus onset (default 1.5 s if no choice).
+    Simuleert independent trials met een continu PFC-deficit mechanisme.
+    Er zijn geen vertakkingen op basis van medicatie (geen 'if I_ATX > 0').
     """
-
     if rng is None:
         rng = np.random.default_rng()
     if stop_when_decided is None:
-        stop_when_decided = not return_rate  # early exit cannot change choice/RT
+        stop_when_decided = not return_rate
 
-    if adhd: # most parameters are unchanged
-        zx = 20.0
-        z_ADHD = 0.18              # Higher sentivity to arousal fluctuations in ADHD
-        gSST = 2.0 
-
-
-        Jvip = -0.1 # Weight VIP to SST
-        Jsst = -0.001 # weight of sst, synaptic weight to E 
-
-        Ibg = 0.35
-        
-        Jvx = -0.03 # strength from PFC to VIP
-        Jsx = -0.03 # Strength from PFC to SST
-        alphavip = 50.0 # ipv 50
-        alphasst = 20.0 # 20.0
-
-        rx_base_val = 9.9 # base line firing reduced in ADHD, this is the 'impaired' PFC
-        
-        threshold = 15
-                
-        modulator_z = 6     # modulates how much ATX influences the arousal sensitivity
-        modulator_ibg = -1.7 # modulates how much ATX influences the background current
-        
-        # ATX reduces arousal sentivity
-        z_eff = max(par.z, z_ADHD - modulator_z * I_ATX)
-        
-        # ATX increases background current
-        Ibg_eff = Ibg - modulator_ibg * I_ATX
-
-
-        
-        # i pupil gets an added noise
-        
-        #SD_Ipupil = 0.1 # standard deviation
-        #if rng is not None:
-        #    Ipupil_gaussian = rng.normal(loc=Ipupil, scale=SD_Ipupil, size=ntrials)
-        #else:
-        #    Ipupil_gaussian = np.random.normal(loc=Ipupil, scale=SD_Ipupil, size=ntrials)
-        #Ipupil_gaussian = np.maximum(0.0, Ipupil_gaussian) # can only be above 0
-        Ipupil_gaussian = Ipupil
-        
-        
-        
-    else:
-        zx = par.zx
-        z_eff = getattr(par, 'z', 0.1)
-        gSST = par.gSST
-
-        Ibg_eff = par.Ibg
-        Jvip = par.Jvip
-        Jsst = par.Jsst
-        Jvx = par.Jvx
-        Jsx = par.Jsx
-        alphavip = par.alphavip
-        alphasst = par.alphasst
-        rx_base_val = getattr(par, 'Rx_base', 10.0)
-        Ipupil_gaussian = Ipupil # ipupil stays ipupil
-        
-        threshold = par.threshold
-
+    # Basale PFC-activatie: 9.9 Hz bij ADHD, 10.0 Hz bij Control
+    # 1. PFC-activatie & Deficit
+    rx_base_val = 9.9 if adhd else 10.0   
+    Rx_ref = 10.0    
+    zx = 7.5 
+    kz = 0.8 # these were fitted
+    k_Ibg = 0.20
+    
+    Rx = rx_base_val + zx * I_ATX 
+    deficit_PFC = np.maximum(0.0, Rx_ref - Rx)
+    
+    # Arousal-gevoeligheid en achtergrondstroom (gebaseerd op PFC deficit)
+    z_eff = par.z + kz * deficit_PFC # alleen bij adhd is z_eff dus een klein beetje hoger
+    Ibg_eff = par.Ibg - k_Ibg * deficit_PFC
+    
+    # Top-down PFC inhibitie op VIP/SST (Beerendonk 2025)
+    Rx_diff = Rx - Rx_ref
+    
     dt = par.dt
     N = int(round(par.triallength / dt))
     B = int(ntrials)
@@ -205,94 +158,84 @@ def trial(par, Iext, Ipupil, Imod, Tpulse, I_ATX=0.0, adhd=False, ntrials=1, rng
     ae, be, de = par.ae, par.be, par.de
     invgi, c1, c0, r0 = par.invgi, par.c1, par.c0, par.r0
     J, inputbg = par.J, par.inputbg
-    #threshold = par.threshold
     taun, taug = par.tau[3], par.tau[5]
-    Iext = np.asarray(Iext, dtype=float).reshape(3, 1)
-
-    # Region x
-    IPS = Ipupil_gaussian + par.JPS * I_ATX
+    threshold = par.threshold
     
-    # Region x now has baseline firing
-    Rx = rx_base_val + zx * I_ATX # same atx gain factor and input, but baseline firing added
-    Rx_ref = getattr(par, 'Rx_ref', 10.0)
-    Rx_diff = Rx - Rx_ref
+    Iext = np.asarray(Iext, dtype=float).reshape(3, 1)
+    
+  
 
-    # drive into the circuit
-    drive = z_eff * IPS + Ibg_eff + Imod                                  
-
-    Rvip = alphavip * (drive + Jvx * Rx_diff) + getattr(par, 'betavip', 0.0) # Rx_diff instead of Rx 
+    # nieuw
+    IPS = Ipupil - par.JPS * I_ATX
+    drive = z_eff * IPS + Ibg_eff + Imod    
+    
+    Rvip = par.alphavip * (drive + par.Jvx * Rx_diff) + getattr(par, 'betavip', 0.0)
     Rvip = np.clip(Rvip, 0, getattr(par, 'Rvipmax', 20.0))
-
-    drive_sst = gSST * (drive + Jsx * Rx_diff) # rx_diff ipv rx
-    Isst = drive_sst + Jvip * Rvip
-    Rsst = alphasst * Isst + getattr(par, 'betasst', 0.0)
+    
+    drive_sst = par.gSST * (drive + par.Jsx * Rx_diff)
+    Isst = drive_sst + par.Jvip * Rvip
+    Rsst = par.alphasst * Isst + getattr(par, 'betasst', 0.0)
     Rsst = np.clip(Rsst, 0, getattr(par, 'Rsstmax', 20.0))
+    
+    topdown = par.Jsst * Rsst
 
-    topdown = Jsst * Rsst
 
-    # state: rows r1,r2,r3,S1,S2,S3
-    rate_now = np.zeros((6, B))   # B aantal kollommen (alle trials worden als kolommen tegelijkertijd geupdate per tijdsstap)
-    xi0 = rng.standard_normal((3, B))  # willekeurige getallen uit een normaalverdeling voor alle B trials
-    rate_now[0:3, :] = 5 * (1 + np.tanh(2.0 * xi0))  # r1,2,3 in [0,10] spikes/s, tanh zorgt voor waardes tussen -1 en 1, uitiendelijk random start vuurfrequenties tussen 0 n 10 spikes, gemiddeld 5, de andere variabelen (S) blijven op 0
+    rate_now = np.zeros((6, B))
+    xi0 = rng.standard_normal((3, B))
+    rate_now[0:3, :] = 5 * (1 + np.tanh(2.0 * xi0))
+
     if return_rate:
         rate = np.zeros((6, N, B))
         rate[:, 0, :] = rate_now
 
-    ounoise = np.zeros((3, B)) # biologische ruis, nu nog leeg
-    choice = np.zeros(B, dtype=int) # per trial 1 uitkomst voor de keuze
-    RT = np.full(B, 1.5) # reactie tijd, standaard 1.5 tenzij korter
+    ounoise = np.zeros((3, B))
+    choice = np.zeros(B, dtype=int)
+    RT = np.full(B, 1.5)
 
-    n_on = int(round(2.0 / dt))                 # stimulus onset step (t = 2 s)
-    n_off = int(round((2.0 + Tpulse) / dt))     # stimulus offset step
+    n_on = int(round(2.0 / dt))
+    n_off = int(round((2.0 + Tpulse) / dt))
 
-    for i in range(1, N): #dt = 2ms, tijdstapjes, alle trials tegelijkertijd
-        n = i + 1                  # MATLAB's i (1-based); time = n*dt
+
+    for i in range(1, N):
+        n = i + 1
         time = n * dt
-        irate = rate_now # 6 variabelen voor dit specifieke tijdspunt
+        irate = rate_now
 
-        # noise (OU process)
         xi = rng.standard_normal((3, B))
-        ounoise = ounoise + tstep[0:3] * (-ounoise) + tstep2[0:3] * xi #noise for the three neuron populations
+        ounoise = ounoise + tstep[0:3] * (-ounoise) + tstep2[0:3] * xi
 
-        # total feed-forward input to r1, r2, r3
-        inp = inputbg + ounoise                 # (3,B), achtergrondstroom +ruis, ruis wordt elk tijdstip geupdate, fluctuaties per tijdsstip
-        if n_on <= n < n_off: # als we binnen de tijd zittedn van de stimulus, wordt de stimulus I toegevoegd, de current
+        inp = inputbg + ounoise
+        if n_on <= n < n_off:
             inp = inp + Iext
-        inp[0:2, :] += topdown # top down invloed, arousal wordt toegevoegd, deze is constant voor de hele trial
+        inp[0:2, :] += topdown
 
-        # local interactions
-        totalinput = inp + J @ irate            # (3,B)
+        totalinput = inp + J @ irate
 
-        # transfer functions
         x = ae * totalinput[0:2, :] - be
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
             transfer_e = x / (1.0 - np.exp(-de * x))
         transfer_i = invgi * c1 * totalinput[2, :] - invgi * c0 + r0
         transfer_i = np.maximum(transfer_i, 0.0)
-        # transfer functies -> F-I curven
 
-        # dit is het verwerken van de differentialen, euler-integratie
         new = np.empty_like(irate)
         new[0:2] = irate[0:2] + tstep[0:2] * (-irate[0:2] + transfer_e)
         new[2] = irate[2] + tstep[2] * (-irate[2] + transfer_i)
-        # NMDA conductances
-        new[3:5] = irate[3:5] + tstep[3:5] * (
-            -irate[3:5] + gamma * taun * (1.0 - irate[3:5]) * irate[0:2])
-        # GABA conductance
+        new[3:5] = irate[3:5] + tstep[3:5] * (-irate[3:5] + gamma * taun * (1.0 - irate[3:5]) * irate[0:2])
         new[5] = irate[5] + tstep[5] * (-irate[5] + taug * gammai * irate[2])
 
-        # check for a decision (only if none made yet)
         undecided = choice == 0
         m1 = undecided & (new[0] > threshold)
         m2 = undecided & ~m1 & (new[1] > threshold)
         choice[m1] = 1
         choice[m2] = 2
         RT[m1 | m2] = time - 2
-        # als er geen keuze wordt gemaakt wordt er achter af toch gekeken of 1 van de 2 ergens boven de 15 kwam en wordt die gekozen
 
-        rate_now = new # hier wordt de toestand geupdate en door gevoerd naar new zodat de volgende trial die kan gebruiken
+        rate_now = new
+
+        # Hier wordt rate bijgewerkt per tijdsstap
         if return_rate:
             rate[:, i, :] = new
+
         if stop_when_decided and not np.any(choice == 0):
             break
 
@@ -300,6 +243,7 @@ def trial(par, Iext, Ipupil, Imod, Tpulse, I_ATX=0.0, adhd=False, ntrials=1, rng
         if B == 1:
             rate = rate[:, :, 0]
         return rate, choice, RT
+
     return choice, RT
 
 
@@ -310,10 +254,8 @@ def dprime(hitrate, farate):
 
 def quantify_peak_centered_steepness(x, y, window=6, curve_type="inverted_u"):
     """
-    quantifies de steepness, by picking the lowest point and moving 6 steps
-    to the right and 6 to the left, to calculate the amount of reaction time
-    change within those 6 arousal state changes.
-    
+    Kwantificeert de steilheid van een curve rondom de piek/het dal,
+    onafhankelijk van waar de piek precies op de x-as ligt.
     
     Parameters:
       x : array-like (arousal / E)
@@ -366,5 +308,4 @@ def quantify_peak_centered_steepness(x, y, window=6, curve_type="inverted_u"):
         'mean_abs_flank_slope': mean_abs_flank_slope,
         'local_curvature_d2y': d2y
     }
-
 
